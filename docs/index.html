@@ -1,0 +1,543 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>좌석 주문</title>
+  <link rel="stylesheet" href="style.css?v=20261203">
+  <script src="config.js"></script>
+  <script src="common.js"></script>
+</head>
+<body>
+
+<!-- 로그인 -->
+<section id="login-view" class="login">
+  <div class="login-card">
+    <div class="login-seat">좌석번호 <strong id="login-seat">--</strong></div>
+    <h1>자리에서 편하게 주문하세요</h1>
+    <p>구글 계정으로 로그인하면 음료·식사를<br>자리까지 가져다 드려요. 쿠폰도 계정에 쌓여요.</p>
+
+    <div id="google-area" class="hidden"><div id="google-btn"></div></div>
+
+    <div id="demo-area" class="hidden">
+      <div class="or">테스트용 로그인</div>
+      <form id="demo-form" style="display:flex;gap:8px">
+        <input id="demo-name" class="field" placeholder="이름 또는 닉네임" maxlength="20" autocomplete="off">
+        <button class="btn blue" style="flex:none">입장</button>
+      </form>
+    </div>
+
+    <p id="login-status" class="login-status">서버에 연결하는 중…</p>
+
+    <ul class="login-notes">
+      <li>공용 PC입니다. 10분 동안 조작이 없으면 자동 로그아웃돼요.</li>
+      <li>퇴실할 때는 오른쪽 위 ✕ 버튼으로 로그아웃해 주세요.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- 주문 화면 -->
+<section id="app-view" class="kiosk hidden">
+  <aside class="side">
+    <label class="search">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="search" placeholder="메뉴 검색" autocomplete="off">
+    </label>
+    <nav id="cats" class="nav"></nav>
+    <div class="side-foot">
+      <div id="avatar" class="avatar"></div>
+      <div style="min-width:0">
+        <div id="user-name" style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div>
+        <button id="logout-link" class="muted" style="font-size:12px">로그아웃</button>
+      </div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="banner">
+      <p id="banner-text"></p>
+      <div id="banner-dots" class="dots"></div>
+    </div>
+    <div class="scroll">
+      <div id="grid" class="grid"></div>
+      <div id="grid-empty" class="empty-state hidden">검색 결과가 없어요 🥲</div>
+    </div>
+  </main>
+
+  <section class="panel">
+    <header class="panel-head">
+      <div class="seat">좌석번호<strong id="seat-no"></strong></div>
+      <button id="history-btn" class="chip">주문내역 보기 <span id="active-count" class="count hidden"></span></button>
+      <button id="clear-btn" class="chip">전체 삭제</button>
+      <button id="close-btn" class="close-x" aria-label="로그아웃">✕</button>
+    </header>
+
+    <div id="cart" class="cart"></div>
+
+    <div class="coupon-bar">
+      <span>🎟 보유 쿠폰<b id="coupon-have">0</b>장</span>
+      <span id="coupon-used" class="used"></span>
+    </div>
+    <div class="sum">
+      <span>총 주문금액</span>
+      <div><s id="orig-total"></s><strong id="total">0원</strong></div>
+    </div>
+
+    <div id="pays" class="pays"></div>
+    <div id="pays-note" class="pays-note hidden">🎟 쿠폰으로 전액 결제돼요</div>
+    <div class="notice"><b>안내</b><span id="notice"></span></div>
+    <input id="request" class="field" maxlength="50" placeholder="요청사항은 50자까지 입력할 수 있습니다." autocomplete="off">
+    <button id="order-btn" class="order-btn" disabled>주문하기</button>
+  </section>
+</section>
+
+<script>
+const IDLE_LIMIT_MS = 10 * 60 * 1000;   // 10분 동안 조작 없으면 자동 로그아웃
+const MENU_MS = 2 * 60 * 1000;          // 메뉴·품절은 2분마다 새로고침
+const ORDERS_ACTIVE_MS = 8000;          // 진행 중인 주문이 있으면 8초마다 상태 확인
+const ORDERS_IDLE_MS = 30000;           // 없으면 30초마다 (쿠폰 지급 확인용)
+const BANNER_MS = 4500;
+
+const tokenStore = {
+  get() { try { return sessionStorage.getItem("kiosk.token"); } catch { return null; } },
+  set(v) { try { v ? sessionStorage.setItem("kiosk.token", v) : sessionStorage.removeItem("kiosk.token"); } catch {} },
+};
+
+// 좌석 번호: 바로가기 주소의 ?seat=12 (한 번 열면 이 PC에 기억)
+const urlSeat = new URLSearchParams(location.search).get("seat");
+if (urlSeat) store.set("kiosk.seat", urlSeat);
+const SEAT = store.get("kiosk.seat") || "";
+
+const state = {
+  token: tokenStore.get(), user: null, config: null,
+  menu: [], payments: {}, settings: { banners: [], notice: "" },
+  cat: "전체", query: "",
+  cart: new Map(),        // menu_id -> 수량
+  couponQty: new Map(),   // menu_id -> 그중 쿠폰으로 낼 개수
+  coupons: 0,
+  payment: null,
+  orders: [], bannerIdx: 0,
+  menuTimer: null, ordersTimer: null, idleTimer: null, bannerTimer: null,
+};
+
+async function api(action, data = {}) {
+  try {
+    return await callApi(action, data, state.token);
+  } catch (e) {
+    if (e.code === 401 && state.user) forceLogout("다시 로그인해 주세요");
+    throw e;
+  }
+}
+
+// ---------------------------------------------------------------- 로그인
+async function boot() {
+  $("#login-seat").textContent = SEAT || "미설정";
+  try {
+    state.config = await api("config");
+  } catch (e) {
+    $("#login-status").textContent = "⚠️ " + e.message;
+    $("#login-status").classList.add("error");
+    setTimeout(boot, 15000);                       // 서버가 잠깐 안 될 때 자동 재시도
+    return;
+  }
+  applyMenu(state.config);
+  $("#login-status").textContent = "";
+  if (state.token) {
+    try { const { user } = await api("me"); return enterApp(user); }
+    catch { tokenStore.set(null); state.token = null; }
+  }
+  showLogin();
+}
+
+function showLogin() {
+  $("#app-view").classList.add("hidden");
+  $("#login-view").classList.remove("hidden");
+  $("#demo-area").classList.toggle("hidden", !state.config.demoLogin);
+  if (state.config.googleClientId) {
+    $("#google-area").classList.remove("hidden");
+    loadGoogleScript().then(renderGoogleButton).catch((e) => toast(e.message, true));
+  } else if (!state.config.demoLogin) {
+    $("#login-status").textContent = "⚠️ 구글 로그인이 아직 설정되지 않았어요 (시트 [설정] 탭의 구글 클라이언트 ID)";
+  }
+}
+
+function renderGoogleButton() {
+  google.accounts.id.initialize({
+    client_id: state.config.googleClientId,
+    callback: ({ credential }) => login({ credential }),
+    auto_select: false,            // 공용 PC: 이전 손님 계정으로 자동 로그인 금지
+    cancel_on_tap_outside: true,
+  });
+  $("#google-btn").innerHTML = "";
+  google.accounts.id.renderButton($("#google-btn"), {
+    theme: "filled_blue", size: "large", shape: "rectangular", text: "signin_with", width: 376, locale: "ko",
+  });
+}
+
+async function login(body) {
+  $("#login-status").textContent = "로그인하는 중…";
+  try {
+    const { token, user } = await api("login", { ...body, seat: SEAT });
+    state.token = token; tokenStore.set(token);
+    $("#login-status").textContent = "";
+    enterApp(user);
+  } catch (e) { $("#login-status").textContent = ""; toast(e.message, true); }
+}
+
+$("#demo-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const demoName = $("#demo-name").value.trim();
+  if (demoName) { $("#demo-name").value = ""; login({ demoName }); }
+});
+
+function forceLogout(msg) {
+  state.token = null; state.user = null; tokenStore.set(null);
+  state.cart.clear(); state.couponQty.clear(); state.coupons = 0;
+  state.orders = []; state.payment = null; state.query = ""; state.cat = "전체";
+  $("#request").value = ""; $("#search").value = "";
+  clearTimeout(state.ordersTimer); clearInterval(state.menuTimer); clearTimeout(state.idleTimer); clearInterval(state.bannerTimer);
+  $$(".modal-bg").forEach((m) => m.remove());
+  window.google?.accounts?.id?.disableAutoSelect();
+  if (msg) toast(msg);
+  showLogin();
+}
+
+function askLogout() {
+  if (state.cart.size && !confirm("장바구니에 담긴 메뉴가 있어요. 로그아웃할까요?")) return;
+  forceLogout("로그아웃되었습니다");
+}
+$("#close-btn").addEventListener("click", askLogout);
+$("#logout-link").addEventListener("click", askLogout);
+
+function resetIdle() {
+  clearTimeout(state.idleTimer);
+  if (state.user) state.idleTimer = setTimeout(() => forceLogout("자리를 비워 자동 로그아웃되었습니다"), IDLE_LIMIT_MS);
+}
+["pointerdown", "keydown", "wheel", "touchstart"].forEach((ev) => document.addEventListener(ev, resetIdle, { passive: true }));
+
+// ---------------------------------------------------------------- 주문 화면
+function enterApp(user) {
+  state.user = user;
+  state.coupons = user.coupons || 0;
+  $("#login-view").classList.add("hidden");
+  $("#app-view").classList.remove("hidden");
+  $("#seat-no").textContent = SEAT || "미설정";
+  $("#user-name").textContent = user.name;
+  $("#avatar").innerHTML = user.picture
+    ? `<img src="${esc(user.picture)}" alt="" referrerpolicy="no-referrer">`
+    : esc(user.name.slice(0, 1));
+
+  renderCats(); renderGrid(); renderCart(); showBanner(0);
+  loadOrders();
+  clearInterval(state.menuTimer);
+  state.menuTimer = setInterval(() => loadMenu(true), MENU_MS);
+  clearInterval(state.bannerTimer);
+  state.bannerTimer = setInterval(() => showBanner(state.bannerIdx + 1), BANNER_MS);
+  resetIdle();
+}
+
+function applyMenu(data) {
+  const bannersChanged = JSON.stringify(data.banners) !== JSON.stringify(state.settings.banners);
+  state.menu = data.menu;
+  state.payments = data.payments;
+  state.settings = { banners: data.banners || [], notice: data.notice || "" };
+  for (const id of [...state.cart.keys()]) {          // 품절·삭제된 메뉴는 장바구니에서 제거
+    const m = state.menu.find((x) => x.id === id);
+    if (!m || m.sold_out) {
+      state.cart.delete(id); state.couponQty.delete(id);
+      toast(`${m ? m.name : "메뉴"}이(가) 품절되어 장바구니에서 뺐어요`, true);
+    }
+  }
+  $("#notice").textContent = state.settings.notice;
+  if (state.user) { renderCats(); renderGrid(); renderCart(); if (bannersChanged) showBanner(0); }
+  ensurePhotos(state.menu).then((changed) => changed && state.user && renderGrid());
+}
+
+async function loadMenu(quiet = false) {
+  try { applyMenu(await api("menu")); }
+  catch (e) { if (!quiet) toast(e.message, true); }
+}
+
+// ---- 배너
+function showBanner(i) {
+  const list = state.settings.banners || [];
+  $(".banner").classList.toggle("hidden", !list.length);
+  if (!list.length) return;
+  state.bannerIdx = i % list.length;
+  const p = $("#banner-text");
+  p.textContent = list[state.bannerIdx];
+  p.classList.remove("swap"); void p.offsetWidth; p.classList.add("swap");
+  $("#banner-dots").innerHTML = list.map((_, j) => `<button class="${j === state.bannerIdx ? "on" : ""}" data-b="${j}" aria-label="${j + 1}번 안내"></button>`).join("");
+}
+$("#banner-dots").addEventListener("click", (e) => { const b = e.target.closest("[data-b]"); if (b) showBanner(Number(b.dataset.b)); });
+
+// ---- 카테고리·검색
+function renderCats() {
+  const cats = ["전체", "인기메뉴", "쿠폰 사용 가능", ...new Set(state.menu.map((m) => m.category))];
+  if (!cats.includes(state.cat)) state.cat = "전체";
+  $("#cats").innerHTML = cats.map((c) =>
+    `<button class="${c === state.cat && !state.query ? "active" : ""}" data-cat="${esc(c)}">${c === "쿠폰 사용 가능" ? "🎟 " : ""}${esc(c)}</button>`).join("");
+}
+$("#cats").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-cat]"); if (!b) return;
+  state.cat = b.dataset.cat; state.query = ""; $("#search").value = "";
+  renderCats(); renderGrid(); $(".kiosk .scroll").scrollTop = 0;
+});
+$("#search").addEventListener("input", (e) => { state.query = e.target.value.trim(); renderCats(); renderGrid(); });
+
+function visibleMenu() {
+  const q = state.query.toLowerCase();
+  if (q) return state.menu.filter((m) => `${m.name} ${m.description} ${m.category}`.toLowerCase().includes(q));
+  if (state.cat === "전체") return state.menu;
+  if (state.cat === "인기메뉴") return state.menu.filter((m) => m.badges.includes("best"));
+  if (state.cat === "쿠폰 사용 가능") return state.menu.filter((m) => m.coupon_cost > 0);
+  return state.menu.filter((m) => m.category === state.cat);
+}
+
+function renderGrid() {
+  const list = visibleMenu();
+  $("#grid-empty").classList.toggle("hidden", list.length > 0);
+  $("#grid").innerHTML = list.map((m) => {
+    const q = state.cart.get(m.id);
+    return `<button class="mcard ${m.sold_out ? "soldout" : ""}" data-id="${m.id}" ${m.sold_out ? "disabled" : ""}>
+      ${q ? `<span class="qty-dot">${q}</span>` : ""}
+      <div class="thumb">${thumbHTML(m)}${badgesHTML(m.badges)}${m.sold_out ? `<div class="soldout-mask">품절</div>` : ""}</div>
+      <div class="info">
+        <div class="name">${esc(m.name)}</div>
+        ${m.description ? `<div class="desc">${esc(m.description)}</div>` : ""}
+        <div class="price">${priceHTML(m)}</div>
+      </div>
+    </button>`;
+  }).join("");
+}
+$("#grid").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-id]"); if (!b || b.disabled) return;
+  if (changeQty(Number(b.dataset.id), +1)) {
+    $(`#grid [data-id="${b.dataset.id}"]`)?.classList.add("bump");
+    $("#cart").scrollTop = $("#cart").scrollHeight;
+  }
+});
+
+// ---- 장바구니
+function changeQty(id, delta) {
+  const next = (state.cart.get(id) || 0) + delta;
+  if (next > 20) { toast("한 메뉴는 20개까지 주문할 수 있어요", true); return false; }
+  if (next <= 0) { state.cart.delete(id); state.couponQty.delete(id); } else state.cart.set(id, next);
+  renderCart(); renderGrid();
+  return true;
+}
+
+function changeCoupon(id, delta) {
+  const m = state.menu.find((x) => x.id === id);
+  const qty = state.cart.get(id) || 0;
+  const next = (state.couponQty.get(id) || 0) + delta;
+  if (!m || next < 0 || next > qty) return;
+  if (delta > 0 && couponsUsed() + m.coupon_cost > state.coupons) return toast(`쿠폰이 부족해요 (보유 ${state.coupons}장)`, true);
+  next ? state.couponQty.set(id, next) : state.couponQty.delete(id);
+  renderCart();
+}
+
+function cartLines() {
+  return [...state.cart].map(([id, qty]) => {
+    const m = state.menu.find((x) => x.id === id);
+    return { m, qty, cq: m && m.coupon_cost ? Math.min(state.couponQty.get(id) || 0, qty) : 0 };
+  }).filter((l) => l.m);
+}
+function couponsUsed(lines = cartLines()) { return lines.reduce((s, l) => s + l.cq * l.m.coupon_cost, 0); }
+
+// 보유 쿠폰이 줄었으면(카운터 차감 등) 뒤에서부터 쿠폰 사용을 줄임
+function clampCoupons() {
+  const lines = cartLines();
+  let over = couponsUsed(lines) - state.coupons;
+  for (const l of lines.reverse()) {
+    while (over > 0 && l.cq > 0) { l.cq--; over -= l.m.coupon_cost; }
+    l.cq ? state.couponQty.set(l.m.id, l.cq) : state.couponQty.delete(l.m.id);
+  }
+}
+
+function totals(lines) {
+  const full = lines.reduce((s, l) => s + l.m.price * l.qty, 0);
+  const covered = lines.reduce((s, l) => s + l.m.price * l.cq, 0);
+  return { full, covered, money: full - covered, used: couponsUsed(lines) };
+}
+
+function renderCart() {
+  clampCoupons();
+  const lines = cartLines();
+  const { full, covered, money, used } = totals(lines);
+  const left = state.coupons - used;
+
+  $("#cart").innerHTML = lines.length ? lines.map(({ m, qty, cq }) => {
+    let cpn = "";
+    if (m.coupon_cost) {
+      const canAdd = cq < qty && left >= m.coupon_cost;
+      cpn = (state.coupons >= m.coupon_cost || cq)
+        ? `<div class="line-cpn"><span class="lbl">🎟 쿠폰으로 결제<small>개당 ${m.coupon_cost}장</small></span>
+             <div class="stepper"><button data-cdec="${m.id}" ${cq ? "" : "disabled"} aria-label="쿠폰 덜 쓰기">−</button><span>${cq}</span><button data-cinc="${m.id}" ${canAdd ? "" : "disabled"} aria-label="쿠폰 더 쓰기">+</button></div></div>`
+        : `<div class="line-cpn off">🎟 쿠폰 ${m.coupon_cost}장으로도 주문 가능 (쿠폰 부족)</div>`;
+    }
+    return `<div class="line">
+      <div class="line-top"><b>${esc(m.name)}</b><button class="del" data-del="${m.id}">삭제</button></div>
+      ${m.description ? `<div class="line-sub">${esc(m.description)}</div>` : ""}
+      <div class="line-bottom">
+        <div class="stepper"><button data-dec="${m.id}" aria-label="빼기">−</button><span>${qty}</span><button data-inc="${m.id}" aria-label="더하기">+</button></div>
+        <div class="line-price">${cq ? `<s>${won(m.price * qty)}</s>` : ""}${won(m.price * (qty - cq))}</div>
+      </div>
+      ${cpn}
+    </div>`;
+  }).join("") : `<div class="cart-empty"><div><big>🛒</big>먹고 싶은 메뉴를 눌러 담아 주세요</div></div>`;
+
+  $("#coupon-have").textContent = state.coupons;
+  $("#coupon-used").textContent = used ? `${used}장 사용 · -${won(covered)}` : "";
+  $("#orig-total").textContent = covered ? won(full) : "";
+  $("#total").textContent = won(money);
+
+  const allCoupon = lines.length > 0 && money === 0;
+  $("#pays").classList.toggle("hidden", allCoupon);
+  $("#pays-note").classList.toggle("hidden", !allCoupon);
+  renderPays();
+
+  const btn = $("#order-btn");
+  btn.disabled = !lines.length || !SEAT || (!allCoupon && !state.payment);
+  btn.textContent = !SEAT ? "좌석 미설정 · 카운터에 문의해 주세요"
+    : !lines.length ? "주문하기"
+    : allCoupon ? `쿠폰 ${used}장으로 주문하기`
+    : !state.payment ? "결제 방법을 선택해 주세요"
+    : `${won(money)}${used ? ` + 쿠폰 ${used}장` : ""} 주문하기`;
+  $("#clear-btn").classList.toggle("hidden", !lines.length);
+}
+$("#cart").addEventListener("click", (e) => {
+  const t = e.target.closest("[data-inc],[data-dec],[data-del],[data-cinc],[data-cdec]"); if (!t || t.disabled) return;
+  const d = t.dataset;
+  if (d.inc) changeQty(Number(d.inc), +1);
+  if (d.dec) changeQty(Number(d.dec), -1);
+  if (d.cinc) changeCoupon(Number(d.cinc), +1);
+  if (d.cdec) changeCoupon(Number(d.cdec), -1);
+  if (d.del) { const id = Number(d.del); state.cart.delete(id); state.couponQty.delete(id); renderCart(); renderGrid(); }
+});
+$("#clear-btn").addEventListener("click", () => { state.cart.clear(); state.couponQty.clear(); renderCart(); renderGrid(); });
+
+function renderPays() {
+  $("#pays").innerHTML = Object.entries(state.payments).map(([k, label]) =>
+    `<button class="${state.payment === k ? "on" : ""}" data-pay="${k}">${esc(label)}</button>`).join("");
+}
+$("#pays").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-pay]"); if (!b) return;
+  state.payment = b.dataset.pay; renderCart();
+});
+
+// ---- 주문
+$("#order-btn").addEventListener("click", () => {
+  const lines = cartLines();
+  const { money, used } = totals(lines);
+  const req = $("#request").value.trim();
+  const payLabel = money === 0 ? "쿠폰 전액" : state.payments[state.payment];
+  const m = openModal({
+    title: "주문 확인",
+    body: `
+      <dl class="meta-grid">
+        <dt>좌석</dt><dd>${esc(SEAT)}번</dd>
+        <dt>결제</dt><dd>${esc(payLabel)}${state.payment === "postpaid" && money ? " <span style='color:#80858f;font-weight:400'>(퇴실 시 정산)</span>" : ""}</dd>
+        ${req ? `<dt>요청사항</dt><dd>${esc(req)}</dd>` : ""}
+      </dl>
+      <div class="receipt">
+        ${lines.map(({ m, qty, cq }) => `<div class="row"><span>${esc(m.name)} × ${qty}</span><span>${won(m.price * qty)}</span></div>
+          ${cq ? `<div class="row" style="color:#6a3df0;font-size:14px"><span>　🎟 ${cq}개 쿠폰 결제 (${cq * m.coupon_cost}장)</span><span>-${won(m.price * cq)}</span></div>` : ""}`).join("")}
+        <hr>
+        ${used ? `<div class="row" style="color:#6a3df0"><span>쿠폰 사용</span><span>${used}장 (남는 쿠폰 ${state.coupons - used}장)</span></div>` : ""}
+        <div class="row total"><span>결제할 금액</span><span>${won(money)}</span></div>
+      </div>`,
+    foot: `<button class="btn" data-close>돌아가기</button><button class="btn blue" id="confirm-ok">주문하기</button>`,
+  });
+  $("#confirm-ok", m.el).addEventListener("click", async (e) => {
+    const btn = e.target;
+    btn.disabled = true; btn.textContent = "보내는 중…";
+    $("[data-close]", m.el).disabled = true;
+    try {
+      const res = await api("order", {
+        seat: SEAT, payment: state.payment, request: req,
+        items: lines.map(({ m, qty, cq }) => ({ id: m.id, qty, coupon_qty: cq })),
+      });
+      state.coupons = res.coupons;
+      state.orders = [res.order, ...state.orders.filter((o) => o.id !== res.order.id)];
+      state.cart.clear(); state.couponQty.clear(); $("#request").value = "";
+      renderCart(); renderGrid(); updateActiveBadge();
+      toast("주문이 접수되었어요! 자리로 가져다 드릴게요 🙌");
+      scheduleOrders(ORDERS_ACTIVE_MS);
+    } catch (err) {
+      toast(err.message, true);
+      loadMenu(true);
+    }
+    m.close();
+  });
+});
+
+// ---- 주문내역·쿠폰 잔액
+function hasActive() { return state.orders.some((o) => o.status === "received" || o.status === "preparing"); }
+function scheduleOrders(ms) {
+  clearTimeout(state.ordersTimer);
+  state.ordersTimer = setTimeout(loadOrders, ms);
+}
+function updateActiveBadge() {
+  const active = state.orders.filter((o) => o.status === "received" || o.status === "preparing").length;
+  $("#active-count").textContent = active;
+  $("#active-count").classList.toggle("hidden", !active);
+}
+
+async function loadOrders() {
+  if (!state.user) return;
+  try {
+    const { orders, coupons } = await api("myOrders");
+    const prev = new Map(state.orders.map((o) => [o.id, o.status]));
+    let refunded = 0;
+    for (const o of orders) {
+      const before = prev.get(o.id);
+      if (!before || before === o.status) continue;
+      if (o.status === "preparing") toast(`주문 #${o.id} 준비를 시작했어요 🍳`);
+      if (o.status === "delivered") toast(`주문 #${o.id} 전달 완료! 맛있게 드세요`);
+      if (o.status === "canceled") { refunded += o.coupons_used; toast(`주문 #${o.id}이(가) 취소되었어요${o.coupons_used ? ` (쿠폰 ${o.coupons_used}장 반환)` : ""}`, true); }
+    }
+    const gained = coupons - state.coupons - refunded;
+    if (gained > 0) toast(`🎁 쿠폰 ${gained}장을 받았어요!`);
+    state.coupons = coupons;
+    state.orders = orders;
+    renderCart(); updateActiveBadge();
+    const open = $("#history-body");
+    if (open) open.innerHTML = historyHTML();
+  } catch {}
+  if (state.user) scheduleOrders(hasActive() ? ORDERS_ACTIVE_MS : ORDERS_IDLE_MS);
+}
+
+function historyHTML() {
+  if (!state.orders.length) return `<p style="text-align:center;padding:30px 0;color:#80858f">아직 주문 내역이 없어요</p>`;
+  const order = ["received", "preparing", "delivered"];
+  return state.orders.map((o) => {
+    const idx = order.indexOf(o.status);
+    return `<div class="hist">
+      <div class="hist-head"><b>주문 #${o.id}</b><span class="pill ${o.status}">${esc(o.status_label)}</span><span class="time">${clock(o.created_at)}</span></div>
+      <div class="hist-items">${o.items.map((i) => `${esc(i.name)} × ${i.qty}${i.coupon_qty ? ` <span style="color:#6a3df0">(🎟 ${i.coupon_qty}개)</span>` : ""}`).join("<br>")}</div>
+      ${o.status !== "canceled" ? `<div class="steps">${["접수", "준비 중", "전달 완료"].map((t, j) => `<div class="${j <= idx ? "done" : ""}">${t}</div>`).join("")}</div>` : ""}
+      <div class="hist-foot"><span style="color:#80858f;font-size:13px">${esc(o.payment_label)}${o.coupons_used ? ` · 쿠폰 ${o.coupons_used}장` : ""}</span>
+        <div style="display:flex;gap:8px;align-items:center">${o.status === "received" ? `<button class="btn danger" style="padding:7px 12px;font-size:13px" data-cancel="${o.id}">주문 취소</button>` : ""}<b>${won(o.total)}</b></div>
+      </div>
+    </div>`;
+  }).join("");
+}
+
+$("#history-btn").addEventListener("click", () => {
+  const m = openModal({ title: `주문내역 · 보유 쿠폰 ${state.coupons}장`, body: `<div id="history-body">${historyHTML()}</div>` });
+  m.el.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-cancel]"); if (!b) return;
+    if (!confirm(`주문 #${b.dataset.cancel}을(를) 취소할까요?`)) return;
+    b.disabled = true; b.textContent = "취소하는 중…";
+    try { await api("cancel", { id: Number(b.dataset.cancel) }); toast("주문을 취소했어요"); }
+    catch (err) { toast(err.message, true); }
+    loadOrders();
+  });
+  loadOrders();
+});
+
+boot();
+</script>
+</body>
+</html>
