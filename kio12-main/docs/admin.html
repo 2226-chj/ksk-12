@@ -1,0 +1,644 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>주문 관리</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="config.js"></script>
+  <script src="common.js"></script>
+</head>
+<body>
+
+<!-- 관리자 로그인 -->
+<section id="login-view" class="login">
+  <div class="login-card">
+    <div class="brand" style="padding:0 0 6px">조리 · 카운터 관리<small>관리자 구글 계정으로 로그인하세요</small></div>
+    <div id="admin-google" style="margin-top:18px;min-height:44px"></div>
+    <button id="admin-demo" class="btn blue hidden" style="width:100%;margin-top:10px">테스트 관리자로 입장 (로컬 테스트)</button>
+    <p id="login-status" class="login-status">서버에 연결하는 중…</p>
+    <ul class="login-notes">
+      <li>시트의 [설정] 탭 <b>관리자 이메일</b>에 있는 계정만 들어올 수 있어요.</li>
+      <li>직원 계정은 그 칸에 쉼표로 이어서 적으면 됩니다.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- 관리 화면 -->
+<section id="admin-view" class="admin hidden">
+  <aside class="side">
+    <div class="brand">주문 관리<small id="today-label"></small></div>
+    <nav class="nav" id="nav">
+      <button data-view="board" class="active"><span><span class="ico">📋</span>주문 현황</span><span id="nav-count" class="count hidden"></span></button>
+      <button data-view="today"><span><span class="ico">📈</span>오늘 주문</span></button>
+      <button data-view="coupons"><span><span class="ico">🎟</span>쿠폰 관리</span></button>
+      <button data-view="menu"><span><span class="ico">🍔</span>메뉴 관리</span></button>
+      <button data-view="settings"><span><span class="ico">⚙️</span>화면 설정</span></button>
+    </nav>
+    <div class="side-tools">
+      <a id="sheet-link" class="btn ghost" target="_blank" rel="noopener">📄 구글 시트 열기</a>
+      <label class="toggle">새 주문 알림음 <span class="switch"><input id="sound" type="checkbox"><span></span></span></label>
+      <div class="side-user"><span id="admin-name"></span><button id="logout-btn" class="muted">로그아웃</button></div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="admin-head">
+      <h1 id="view-title">주문 현황</h1>
+      <span id="sync" class="sync" title="시트와 연결 상태"></span>
+      <div class="stat-chip" id="chip-wait">접수 대기<b>0</b></div>
+      <div class="stat-chip">준비 중<b id="chip-prep">0</b></div>
+      <div class="stat-chip">오늘 매출<b id="chip-sales">0원</b></div>
+      <div class="now" id="now"></div>
+    </header>
+
+    <div class="scroll">
+      <!-- 주문 현황 -->
+      <div id="view-board" class="board">
+        <section><div class="col-head"><i class="dot" style="background:var(--blue)"></i>접수 대기 <span class="n" id="n-received"></span></div><div id="col-received"></div></section>
+        <section><div class="col-head"><i class="dot" style="background:var(--orange)"></i>준비 중 <span class="n" id="n-preparing"></span></div><div id="col-preparing"></div></section>
+        <section><div class="col-head"><i class="dot" style="background:#7d828d"></i>전달 완료 <span class="n">최근 1시간</span></div><div id="col-delivered"></div></section>
+      </div>
+
+      <!-- 오늘 주문 -->
+      <div id="view-today" class="hidden">
+        <div class="stats" id="today-stats"></div>
+        <div class="table-card">
+          <table class="list">
+            <thead><tr><th>번호</th><th>시간</th><th>좌석</th><th>손님</th><th>메뉴</th><th>결제</th><th class="num">금액</th><th class="num">쿠폰</th><th>상태</th></tr></thead>
+            <tbody id="today-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 쿠폰 관리 -->
+      <div id="view-coupons" class="hidden">
+        <div class="toolbar">
+          <label class="search" style="margin:0;width:340px;max-width:100%">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input id="cust-q" placeholder="이름 · 좌석번호 · 이메일로 찾기" autocomplete="off">
+          </label>
+          <span class="muted" style="font-size:13px;margin-left:auto">● 초록 점 = 3시간 안에 로그인한 손님 (최근 순)</span>
+        </div>
+        <div class="cust-grid" id="cust-grid"></div>
+        <h2 class="sub-title">최근 쿠폰 내역</h2>
+        <div class="table-card">
+          <table class="list">
+            <thead><tr><th>시간</th><th>손님</th><th class="num">변동</th><th class="num">남은 쿠폰</th><th>사유</th></tr></thead>
+            <tbody id="log-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 메뉴 관리 -->
+      <div id="view-menu" class="hidden">
+        <div class="toolbar">
+          <div class="tabs" id="menu-tabs"></div>
+          <button class="btn blue" id="add-menu">＋ 메뉴 추가</button>
+        </div>
+        <p class="muted" style="font-size:13px;margin:-4px 0 14px">구글 시트의 [메뉴] 탭에서 직접 고쳐도 돼요 (2분 안에 손님 화면에 반영).</p>
+        <div class="grid" id="menu-grid"></div>
+      </div>
+
+      <!-- 화면 설정 -->
+      <div id="view-settings" class="hidden">
+        <div class="settings-card">
+          <h2>상단 안내 배너</h2>
+          <p>손님 화면 맨 위에 돌아가며 나오는 문구예요. 한 줄에 하나씩, 최대 6개.</p>
+          <textarea id="set-banners" class="field" maxlength="400"></textarea>
+        </div>
+        <div class="settings-card">
+          <h2>주문 패널 안내문</h2>
+          <p>주문하기 버튼 위에 표시돼요. (최대 120자)</p>
+          <textarea id="set-notice" class="field" maxlength="120" style="min-height:80px"></textarea>
+        </div>
+        <div class="settings-card">
+          <h2>관리자 · 구글 로그인 설정</h2>
+          <p>관리자 이메일 추가, 구글 클라이언트 ID, 테스트용 데모 로그인은 구글 시트의 <b>[설정] 탭</b>에서 바꿀 수 있어요.</p>
+        </div>
+        <button class="btn blue" id="save-settings" style="padding:13px 28px">저장하기</button>
+      </div>
+    </div>
+  </main>
+</section>
+
+<script>
+const POLL_MS = 4000;        // 새 주문 확인 간격 (바뀐 게 없으면 시트를 읽지 않아 가벼움)
+const FULL_MS = 30000;       // 30초마다는 시트를 직접 읽어 시트에서 고친 내용도 반영
+const LATE_MIN = 15;         // 접수 후 이 시간(분)이 지나면 빨갛게 표시
+
+const auth = {
+  get() { try { return JSON.parse(store.get("counter.auth") || "null"); } catch { return null; } },
+  set(v) { store.set("counter.auth", v ? JSON.stringify(v) : null); },
+};
+let session = auth.get();     // { token, user, sheetUrl }
+let config = null;
+let view = "board";
+let rev = "", lastFull = 0, data = null, clockOffset = 0, busy = false;
+let known = null;             // 이미 본 주문 id (새 주문 감지용)
+let freshIds = new Set();
+let menu = [];
+let menuCat = "전체";
+let timer = null;
+let audioCtx = null;
+
+$("#sound").checked = store.get("counter.sound") !== "0";
+$("#sound").addEventListener("change", (e) => store.set("counter.sound", e.target.checked ? "1" : "0"));
+
+async function api(action, body = {}) {
+  try {
+    return await callApi(action, body, session && session.token);
+  } catch (e) {
+    if (e.code === 401 || e.code === 403) logout(e.message);
+    throw e;
+  }
+}
+
+function setSync(ok, msg) {
+  $("#sync").className = "sync " + (ok ? "ok" : "bad");
+  $("#sync").textContent = ok ? "● 연결됨" : "● " + msg;
+}
+
+function beep() {
+  if (!$("#sound").checked) return;
+  try {
+    audioCtx ||= new AudioContext();
+    [0, 0.18, 0.36].forEach((d, i) => {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.frequency.value = i === 2 ? 1175 : 880; o.connect(g); g.connect(audioCtx.destination);
+      g.gain.setValueAtTime(0.18, audioCtx.currentTime + d);
+      g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + d + 0.15);
+      o.start(audioCtx.currentTime + d); o.stop(audioCtx.currentTime + d + 0.16);
+    });
+  } catch {}
+}
+
+// ---------------------------------------------------------------- 로그인
+async function boot() {
+  try {
+    config = await callApi("config");
+  } catch (e) {
+    $("#login-status").textContent = "⚠️ " + e.message;
+    $("#login-status").classList.add("error");
+    setTimeout(boot, 15000);
+    return;
+  }
+  $("#login-status").textContent = "";
+  if (session && session.token) return enter();
+  showLogin();
+}
+
+function showLogin() {
+  $("#admin-view").classList.add("hidden");
+  $("#login-view").classList.remove("hidden");
+  $("#admin-demo").classList.toggle("hidden", !config.mock);
+  if (config.googleClientId) {
+    loadGoogleScript().then(() => {
+      google.accounts.id.initialize({ client_id: config.googleClientId, callback: ({ credential }) => login({ credential }), auto_select: false });
+      $("#admin-google").innerHTML = "";
+      google.accounts.id.renderButton($("#admin-google"), { theme: "filled_blue", size: "large", width: 376, text: "signin_with", locale: "ko" });
+    }).catch((e) => toast(e.message, true));
+  } else if (!config.mock) {
+    $("#login-status").textContent = "⚠️ 시트 [설정] 탭에 구글 클라이언트 ID가 없어요";
+  }
+}
+$("#admin-demo").addEventListener("click", () => login({ demoName: "테스트 관리자" }));
+
+async function login(body) {
+  $("#login-status").textContent = "확인하는 중…";
+  try {
+    session = await callApi("adminLogin", body);
+    auth.set(session);
+    $("#login-status").textContent = "";
+    audioCtx ||= new AudioContext();   // 클릭 시점에 오디오 허용 받아 두기
+    enter();
+  } catch (e) {
+    $("#login-status").textContent = "";
+    toast(e.message, true);
+  }
+}
+
+function enter() {
+  $("#login-view").classList.add("hidden");
+  $("#admin-view").classList.remove("hidden");
+  $("#admin-name").textContent = session.user.name || session.user.email;
+  $("#sheet-link").href = session.sheetUrl || "#";
+  known = null; rev = ""; lastFull = 0;
+  refresh(true);
+  clearInterval(timer);
+  timer = setInterval(() => refresh(false), POLL_MS);
+}
+
+function logout(msg) {
+  session = null; auth.set(null);
+  clearInterval(timer);
+  $$(".modal-bg").forEach((m) => m.remove());
+  window.google?.accounts?.id?.disableAutoSelect();
+  if (msg) toast(msg, true);
+  showLogin();
+}
+$("#logout-btn").addEventListener("click", () => logout());
+
+// ---------------------------------------------------------------- 화면 전환
+const TITLES = { board: "주문 현황", today: "오늘 주문", coupons: "쿠폰 관리", menu: "메뉴 관리", settings: "화면 설정" };
+$("#nav").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-view]"); if (!b) return;
+  view = b.dataset.view;
+  $$("#nav [data-view]").forEach((x) => x.classList.toggle("active", x === b));
+  Object.keys(TITLES).forEach((v) => $("#view-" + v).classList.toggle("hidden", v !== view));
+  $("#view-title").textContent = TITLES[view];
+  if (view === "menu") loadMenu();
+  if (view === "settings") loadSettings();
+  if (view === "coupons") loadCustomers().catch((err) => toast(err.message, true));
+  render();
+});
+
+function tick() {
+  const d = new Date();
+  $("#now").textContent = d.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
+  $("#today-label").textContent = d.toLocaleDateString("ko-KR", { month: "long", day: "numeric", weekday: "short" });
+}
+tick(); setInterval(tick, 10000);
+
+async function refresh(force) {
+  if (!session || busy) return;
+  busy = true;
+  const full = force || Date.now() - lastFull > FULL_MS;
+  try {
+    const res = await api("adminOrders", { rev: full ? "" : rev, full });
+    setSync(true);
+    if (!res.unchanged) {
+      data = res; rev = res.rev; lastFull = Date.now();
+      clockOffset = res.now - Date.now() / 1000;
+      detectNew(res.today);
+      renderHeader(res.today);
+      if (view === "coupons" && !full) loadCustomers().catch(() => {});
+    }
+    if (full && view === "coupons") loadCustomers().catch(() => {});
+    render();
+  } catch (e) {
+    if (session) setSync(false, e.message.length > 24 ? "연결 끊김 — 다시 시도 중" : e.message);
+  } finally {
+    busy = false;
+  }
+}
+
+function render() {
+  if (!data) return;
+  const now = Date.now() / 1000 + clockOffset;
+  if (view === "board") renderBoard(data.board, now);
+  if (view === "today") renderToday(data.today);
+}
+
+function detectNew(orders) {
+  const fresh = known ? orders.filter((o) => !known.has(o.id) && o.status === "received") : [];
+  known = new Set([...(known || []), ...orders.map((o) => o.id)]);
+  if (fresh.length) {
+    fresh.forEach((o) => freshIds.add(o.id));
+    beep();
+    toast(`🔔 새 주문 ${fresh.length}건 — ${fresh.map((o) => o.seat + "번").join(", ")}`);
+    setTimeout(() => fresh.forEach((o) => freshIds.delete(o.id)), 4000);
+  }
+}
+
+function renderHeader(orders) {
+  const wait = orders.filter((o) => o.status === "received").length;
+  const prep = orders.filter((o) => o.status === "preparing").length;
+  const sales = orders.filter((o) => o.status !== "canceled").reduce((s, o) => s + o.total, 0);
+  $("#chip-wait").innerHTML = `접수 대기<b>${wait}</b>`;
+  $("#chip-wait").classList.toggle("alert", wait > 0);
+  $("#chip-prep").textContent = prep;
+  $("#chip-sales").textContent = won(sales);
+  $("#nav-count").textContent = wait;
+  $("#nav-count").classList.toggle("hidden", !wait);
+  document.title = wait ? `(${wait}) 주문 관리` : "주문 관리";
+}
+
+// ---------------------------------------------------------------- 주문 현황
+function ticketHTML(o, now) {
+  const mins = Math.max(0, Math.floor((now - o.created_at) / 60));
+  const late = o.status !== "delivered" && mins >= LATE_MIN;
+  const elapsed = o.status === "delivered" ? `${clock(o.updated_at)} 전달` : mins < 1 ? "방금" : `${mins}분 경과`;
+  const acts = {
+    received: `<button class="btn" data-set="canceled" data-id="${o.id}">취소</button><button class="btn blue main-act" data-set="preparing" data-id="${o.id}">준비 시작</button>`,
+    preparing: `<button class="btn" data-set="canceled" data-id="${o.id}">취소</button><button class="btn green main-act" data-set="delivered" data-id="${o.id}">전달 완료</button>`,
+    delivered: `<button class="btn main-act" data-set="preparing" data-id="${o.id}">준비 중으로 되돌리기</button>`,
+  }[o.status] || "";
+  return `<article class="ticket ${o.status} ${late ? "late" : ""} ${freshIds.has(o.id) ? "new" : ""}">
+    <div class="ticket-head"><span class="seat">${esc(o.seat)}<small>번 좌석</small></span><span class="elapsed">${elapsed}</span></div>
+    <div class="ticket-body">
+      <ul class="ticket-items">${o.items.map((i) => `<li><span>${esc(i.name)}${i.coupon_qty ? ` <em class="cpn">🎟 ${i.coupon_qty}개 쿠폰</em>` : ""}</span><b>× ${i.qty}</b></li>`).join("")}</ul>
+      ${o.request ? `<div class="ticket-req">📝 ${esc(o.request)}</div>` : ""}
+    </div>
+    <div class="ticket-meta"><span>#${o.id} · ${esc(o.user_name)}</span><span class="pay ${o.payment}">${esc(o.payment_label)}${o.coupons_used && o.payment !== "coupon" ? ` + 🎟${o.coupons_used}` : ""}</span><b>${won(o.total)}</b></div>
+    <div class="ticket-acts">${acts}</div>
+  </article>`;
+}
+
+function renderBoard(orders, now) {
+  const pick = (s) => orders.filter((o) => o.status === s);
+  const rec = pick("received").sort((a, b) => a.id - b.id);
+  const prep = pick("preparing").sort((a, b) => a.id - b.id);
+  const done = pick("delivered").sort((a, b) => b.updated_at - a.updated_at).slice(0, 8);
+  const empty = (t) => `<div class="col-empty">${t}</div>`;
+  $("#col-received").innerHTML = rec.map((o) => ticketHTML(o, now)).join("") || empty("새 주문을 기다리는 중");
+  $("#col-preparing").innerHTML = prep.map((o) => ticketHTML(o, now)).join("") || empty("준비 중인 주문 없음");
+  $("#col-delivered").innerHTML = done.map((o) => ticketHTML(o, now)).join("") || empty("아직 없음");
+  $("#n-received").textContent = rec.length || "";
+  $("#n-preparing").textContent = prep.length || "";
+}
+
+$("#view-board").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-set]"); if (!b) return;
+  const status = b.dataset.set, id = Number(b.dataset.id);
+  if (status === "canceled" && !confirm(`주문 #${id}을(를) 취소할까요?\n손님 화면에도 취소로 표시되고, 쓴 쿠폰은 돌려줍니다.`)) return;
+  const ticket = b.closest(".ticket");
+  ticket.style.opacity = ".5";
+  $$("button", ticket).forEach((x) => (x.disabled = true));
+  b.textContent = "저장 중…";
+  try {
+    await api("adminStatus", { id, status });
+    while (busy) await new Promise((r) => setTimeout(r, 100));
+    await refresh(true);
+  } catch (err) {
+    toast(err.message, true);
+    ticket.style.opacity = ""; render();
+  }
+});
+
+// ---------------------------------------------------------------- 오늘 주문
+function renderToday(orders) {
+  const valid = orders.filter((o) => o.status !== "canceled");
+  const sum = (list) => list.reduce((s, o) => s + o.total, 0);
+  const postpaid = valid.filter((o) => o.payment === "postpaid");
+  const canceled = orders.length - valid.length;
+  $("#today-stats").innerHTML = `
+    <div class="stat"><span>주문 수${canceled ? ` (취소 ${canceled}건 제외)` : ""}</span><b>${valid.length}건</b></div>
+    <div class="stat accent"><span>매출 (쿠폰분 제외)</span><b>${won(sum(valid))}</b></div>
+    <div class="stat warn"><span>후불 정산 필요</span><b>${won(sum(postpaid))}</b></div>
+    <div class="stat coupon"><span>쿠폰 사용</span><b>${valid.reduce((s, o) => s + o.coupons_used, 0)}장</b></div>`;
+  $("#today-body").innerHTML = orders.map((o) => `<tr>
+    <td>#${o.id}</td><td>${clock(o.created_at)}</td><td><b>${esc(o.seat)}번</b></td><td>${esc(o.user_name)}</td>
+    <td>${o.items.map((i) => `${esc(i.name)} ×${i.qty}`).join(", ")}</td>
+    <td>${esc(o.payment_label)}</td><td class="num"><b>${won(o.total)}</b></td>
+    <td class="num">${o.coupons_used ? `🎟 ${o.coupons_used}장` : "-"}</td>
+    <td><span class="pill ${o.status}">${esc(o.status_label)}</span></td></tr>`).join("")
+    || `<tr><td colspan="9" style="text-align:center;color:#80858f;padding:40px">오늘 주문이 아직 없어요</td></tr>`;
+}
+
+// ---------------------------------------------------------------- 쿠폰 관리
+let customers = [];
+let custTimer = null;
+
+async function loadCustomers() {
+  const res = await api("adminCustomers", { q: $("#cust-q").value.trim() });
+  customers = res.customers;
+  renderCustomers(res.logs, res.now);
+}
+
+function agoText(now, t) {
+  const m = Math.floor((now - t) / 60);
+  return m < 1 ? "방금 로그인" : m < 60 ? `${m}분 전 로그인` : m < 1440 ? `${Math.floor(m / 60)}시간 전 로그인` : `${Math.floor(m / 1440)}일 전 로그인`;
+}
+
+function renderCustomers(logs, now) {
+  $("#cust-grid").innerHTML = customers.map((c) => {
+    const recent = now - c.last_seen < 3 * 3600;
+    return `<div class="cust ${recent ? "" : "off"}">
+      <div class="cust-top">
+        <div class="avatar">${c.picture ? `<img src="${esc(c.picture)}" alt="" referrerpolicy="no-referrer">` : esc(c.name.slice(0, 1))}</div>
+        <div style="min-width:0">
+          <div class="cust-name">${recent ? `<i class="online-dot"></i>` : ""}${esc(c.name)}</div>
+          <div class="cust-sub">${c.demo ? "테스트 계정" : esc(c.email)} · ${agoText(now, c.last_seen)}</div>
+        </div>
+        <div class="cust-seat">${c.last_seat ? `${esc(c.last_seat)}<small>번</small>` : "-"}</div>
+      </div>
+      <div class="cust-bal"><span>🎟 보유 쿠폰</span><span><b>${c.coupons}</b>장</span></div>
+      <div class="cust-acts">
+        <button data-cpn="${esc(c.email)}" data-d="-1" ${c.coupons ? "" : "disabled"}>−1</button>
+        <button class="plus" data-cpn="${esc(c.email)}" data-d="1">+1</button>
+        <button class="plus" data-cpn="${esc(c.email)}" data-d="3">+3</button>
+        <button data-cpn="${esc(c.email)}" data-d="custom">직접</button>
+      </div>
+    </div>`;
+  }).join("") || `<div class="col-empty" style="grid-column:1/-1">${$("#cust-q").value ? "찾는 손님이 없어요" : "아직 로그인한 손님이 없어요"}</div>`;
+
+  $("#log-body").innerHTML = logs.map((l) => `<tr>
+    <td>${new Date(l.created_at * 1000).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</td>
+    <td>${esc(l.name || l.email)}</td>
+    <td class="num ${l.delta > 0 ? "delta-plus" : "delta-minus"}">${l.delta > 0 ? "+" : ""}${l.delta}장</td>
+    <td class="num">${l.balance}장</td>
+    <td>${esc(l.reason)}${l.order_id ? ` <span style="color:#80858f">(주문 #${l.order_id})</span>` : ""}</td></tr>`).join("")
+    || `<tr><td colspan="5" style="text-align:center;color:#80858f;padding:30px">아직 쿠폰 내역이 없어요</td></tr>`;
+}
+
+async function giveCoupons(email, delta, reason, btn) {
+  const c = customers.find((x) => x.email === email);
+  if (btn) btn.disabled = true;
+  try {
+    const { coupons } = await api("adminCoupons", { email, delta, reason });
+    toast(`${c ? c.name : "손님"}님 쿠폰 ${delta > 0 ? "+" : ""}${delta}장 → ${coupons}장`);
+    await loadCustomers();
+    return true;
+  } catch (e) { toast(e.message, true); if (btn) btn.disabled = false; return false; }
+}
+
+$("#cust-q").addEventListener("input", () => { clearTimeout(custTimer); custTimer = setTimeout(() => loadCustomers().catch((e) => toast(e.message, true)), 300); });
+$("#cust-grid").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-cpn]"); if (!b || b.disabled) return;
+  const email = b.dataset.cpn;
+  if (b.dataset.d !== "custom") return giveCoupons(email, Number(b.dataset.d), "", b);
+  const c = customers.find((x) => x.email === email);
+  const REASONS = ["이용시간 충전 적립", "이벤트 당첨", "불편 보상", "잘못 지급 회수"];
+  const modal = openModal({
+    title: `${c.name}님 쿠폰 (현재 ${c.coupons}장)`,
+    body: `
+      <div class="fields">
+        <div class="seg" id="c-mode"><button class="on" data-m="1">지급</button><button data-m="-1">차감</button></div>
+        <label><span>몇 장?</span><input class="field" id="c-n" type="number" min="1" max="999" value="1"></label>
+        <label><span>사유</span><input class="field" id="c-reason" maxlength="40" placeholder="예) 이용시간 충전 적립"></label>
+        <div class="reason-chips">${REASONS.map((r) => `<button data-r="${esc(r)}">${esc(r)}</button>`).join("")}</div>
+      </div>`,
+    foot: `<button class="btn" data-close>취소</button><button class="btn blue" id="c-ok">적용</button>`,
+  });
+  let sign = 1;
+  $("#c-mode", modal.el).addEventListener("click", (ev) => {
+    const t = ev.target.closest("[data-m]"); if (!t) return;
+    sign = Number(t.dataset.m);
+    $$("#c-mode button", modal.el).forEach((x) => x.classList.toggle("on", x === t));
+  });
+  $(".reason-chips", modal.el).addEventListener("click", (ev) => { const t = ev.target.closest("[data-r]"); if (t) $("#c-reason", modal.el).value = t.dataset.r; });
+  $("#c-ok", modal.el).addEventListener("click", async (ev) => {
+    const n = Math.abs(parseInt($("#c-n", modal.el).value, 10) || 0);
+    if (!n) return toast("1장 이상 입력해 주세요", true);
+    if (await giveCoupons(email, sign * n, $("#c-reason", modal.el).value, ev.target)) modal.close();
+  });
+  $("#c-n", modal.el).select();
+});
+
+// ---------------------------------------------------------------- 메뉴 관리
+async function loadMenu() {
+  try {
+    menu = (await api("menu")).menu;
+    renderMenu();
+    if (await ensurePhotos(menu)) renderMenu();
+  } catch (e) { toast(e.message, true); }
+}
+
+function renderMenu() {
+  const cats = ["전체", ...new Set(menu.map((m) => m.category))];
+  if (!cats.includes(menuCat)) menuCat = "전체";
+  $("#menu-tabs").innerHTML = cats.map((c) => {
+    const n = c === "전체" ? menu.length : menu.filter((m) => m.category === c).length;
+    return `<button class="${c === menuCat ? "on" : ""}" data-cat="${esc(c)}">${esc(c)} <span style="opacity:.55">${n}</span></button>`;
+  }).join("");
+  const list = menuCat === "전체" ? menu : menu.filter((m) => m.category === menuCat);
+  $("#menu-grid").innerHTML = list.map((m) => `
+    <div class="mcard ${m.sold_out ? "soldout" : ""}">
+      <div class="thumb">${thumbHTML(m)}${badgesHTML(m.badges)}${m.sold_out ? `<div class="soldout-mask">품절</div>` : ""}</div>
+      <div class="info">
+        <div class="name">${esc(m.name)}</div>
+        <div class="desc">${esc(m.category)}${m.description ? " · " + esc(m.description) : ""}</div>
+        <div class="price">${priceHTML(m)}</div>
+      </div>
+      <div class="admin-row">
+        <label>품절 <span class="switch red"><input type="checkbox" data-soldout="${m.id}" ${m.sold_out ? "checked" : ""}><span></span></span></label>
+        <button class="edit" data-edit="${m.id}">수정</button>
+      </div>
+    </div>`).join("") + `<button class="add-card" data-edit="new"><span><big>＋</big>메뉴 추가</span></button>`;
+}
+
+$("#menu-tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-cat]"); if (b) { menuCat = b.dataset.cat; renderMenu(); } });
+$("#add-menu").addEventListener("click", () => editMenu(null));
+$("#menu-grid").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-edit]"); if (!b) return;
+  editMenu(b.dataset.edit === "new" ? null : menu.find((m) => m.id === Number(b.dataset.edit)));
+});
+$("#menu-grid").addEventListener("change", async (e) => {
+  const t = e.target.closest("[data-soldout]"); if (!t) return;
+  t.disabled = true;
+  try {
+    await api("adminMenuSave", { id: Number(t.dataset.soldout), fields: { sold_out: t.checked } });
+    toast(t.checked ? "품절로 표시했어요" : "다시 판매합니다");
+    loadMenu();
+  } catch (err) { toast(err.message, true); t.checked = !t.checked; t.disabled = false; }
+});
+
+// 사진은 시트 한 칸(최대 5만 글자)에 들어가도록 작게 줄여서 저장
+async function photoDataUrl(file) {
+  const bmp = await createImageBitmap(file);
+  for (const [size, q] of [[480, 0.8], [420, 0.7], [360, 0.62], [300, 0.55], [240, 0.5]]) {
+    const scale = Math.min(1, size / Math.max(bmp.width, bmp.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+    const url = c.toDataURL("image/jpeg", q);
+    if (url.length < 48000) return url;
+  }
+  throw new Error("사진을 충분히 줄이지 못했어요. 다른 사진을 골라 주세요");
+}
+
+function editMenu(m) {
+  const isNew = !m;
+  m = m || { name: "", category: menuCat !== "전체" ? menuCat : "", description: "", price: "", coupon_cost: 0, emoji: "🍽️", photo: "", badges: [], sold_out: 0 };
+  let newPhoto = null, removePhoto = false;
+  const cats = [...new Set(menu.map((x) => x.category))];
+  const modal = openModal({
+    title: isNew ? "메뉴 추가" : "메뉴 수정",
+    wide: true,
+    body: `
+      <div class="form-grid">
+        <div>
+          <div class="thumb" id="f-thumb">${thumbHTML(m)}</div>
+          <div class="photo-tools">
+            <button class="btn" id="f-pick">📷 사진 선택</button>
+            <button class="btn" id="f-unpick" ${m.photo ? "" : "disabled"}>삭제</button>
+          </div>
+          <input type="file" id="f-file" accept="image/*" hidden>
+          <p style="font-size:12px;color:#80858f;line-height:1.5;margin:8px 0 0">사진이 없으면 이모지가 표시돼요.<br>정사각형~4:3 비율 사진을 추천해요.</p>
+        </div>
+        <div class="fields">
+          <label><span>메뉴 이름</span><input class="field" id="f-name" maxlength="30" value="${esc(m.name)}"></label>
+          <div class="two">
+            <label><span>분류</span><input class="field" id="f-cat" maxlength="20" list="f-cats" value="${esc(m.category)}"></label>
+            <label><span>이모지 (사진 없을 때)</span><input class="field" id="f-emoji" maxlength="8" value="${esc(m.emoji)}"></label>
+          </div>
+          <datalist id="f-cats">${cats.map((c) => `<option value="${esc(c)}">`).join("")}</datalist>
+          <label><span>설명 (구성 등)</span><input class="field" id="f-desc" maxlength="60" value="${esc(m.description)}" placeholder="예) 라면+삼각김밥+콜라"></label>
+          <div class="two">
+            <label><span>판매가 (원)</span><input class="field" id="f-price" type="number" min="0" step="100" value="${m.price}"></label>
+            <label><span>🎟 쿠폰 장수 (0 = 쿠폰 불가)</span><input class="field" id="f-coupon" type="number" min="0" max="99" step="1" value="${m.coupon_cost || 0}"></label>
+          </div>
+          <div><span style="display:block;font-size:13px;color:#80858f;font-weight:600;margin-bottom:6px">배지</span>
+            <div class="badge-picks">${Object.entries(BADGE_LABEL).map(([k, v]) =>
+              `<label><input type="checkbox" value="${k}" ${m.badges.includes(k) ? "checked" : ""}><i class="b-${k}">${v}</i></label>`).join("")}</div>
+          </div>
+          <label class="toggle">품절 표시 <span class="switch red"><input type="checkbox" id="f-soldout" ${m.sold_out ? "checked" : ""}><span></span></span></label>
+        </div>
+      </div>`,
+    foot: `${isNew ? "" : `<button class="btn danger" id="f-delete" style="flex:none;padding:14px 18px">메뉴 삭제</button>`}
+      <button class="btn" data-close>취소</button><button class="btn blue" id="f-save">저장</button>`,
+  });
+  const el = modal.el;
+  const preview = () => {
+    const tmp = { category: $("#f-cat", el).value, emoji: $("#f-emoji", el).value, photo: removePhoto ? "" : m.photo, id: m.id };
+    $("#f-thumb", el).innerHTML = thumbHTML(tmp, newPhoto || (removePhoto ? "" : undefined));
+    $("#f-unpick", el).disabled = !newPhoto && (removePhoto || !m.photo);
+  };
+  $("#f-pick", el).addEventListener("click", () => $("#f-file", el).click());
+  $("#f-file", el).addEventListener("change", async (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    try { newPhoto = await photoDataUrl(file); removePhoto = false; preview(); }
+    catch (err) { toast(err.message, true); }
+  });
+  $("#f-unpick", el).addEventListener("click", () => { newPhoto = null; removePhoto = true; $("#f-file", el).value = ""; preview(); });
+  ["#f-emoji", "#f-cat"].forEach((s) => $(s, el).addEventListener("input", preview));
+
+  $("#f-save", el).addEventListener("click", async (e) => {
+    const fields = {
+      name: $("#f-name", el).value, category: $("#f-cat", el).value, description: $("#f-desc", el).value,
+      emoji: $("#f-emoji", el).value, price: $("#f-price", el).value === "" ? "" : Number($("#f-price", el).value),
+      coupon_cost: Number($("#f-coupon", el).value || 0),
+      badges: $$(".badge-picks input:checked", el).map((i) => i.value), sold_out: $("#f-soldout", el).checked,
+    };
+    e.target.disabled = true; e.target.textContent = "저장 중…";
+    try {
+      const { id } = await api("adminMenuSave", { id: isNew ? null : m.id, fields });
+      if (newPhoto) await api("adminPhoto", { id, data: newPhoto });
+      else if (removePhoto) await api("adminPhoto", { id, data: "" });
+      toast(isNew ? "메뉴를 추가했어요" : "저장했어요");
+      modal.close();
+      loadMenu();
+    } catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = "저장"; }
+  });
+
+  $("#f-delete", el)?.addEventListener("click", async () => {
+    if (!confirm(`'${m.name}' 메뉴를 삭제할까요?\n지난 주문 기록은 그대로 남습니다.`)) return;
+    try { await api("adminMenuDelete", { id: m.id }); toast("삭제했어요"); modal.close(); loadMenu(); }
+    catch (err) { toast(err.message, true); }
+  });
+  $("#f-name", el).focus();
+}
+
+// ---------------------------------------------------------------- 화면 설정
+async function loadSettings() {
+  try {
+    const res = await api("menu");
+    $("#set-banners").value = res.banners.join("\n");
+    $("#set-notice").value = res.notice;
+  } catch (e) { toast(e.message, true); }
+}
+$("#save-settings").addEventListener("click", async (e) => {
+  e.target.disabled = true;
+  try {
+    const res = await api("adminSettings", { banners: $("#set-banners").value.split("\n"), notice: $("#set-notice").value });
+    $("#set-banners").value = res.banners.join("\n");
+    toast("저장했어요. 손님 화면에는 2분 안에 반영됩니다");
+  } catch (err) { toast(err.message, true); }
+  e.target.disabled = false;
+});
+
+boot();
+</script>
+</body>
+</html>

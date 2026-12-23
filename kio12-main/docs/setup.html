@@ -1,0 +1,481 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>키오스크 설치</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="config.js"></script>
+  <script src="common.js"></script>
+  <style>
+    html, body { height: auto; min-height: 100%; }
+    body { overflow: auto; background: radial-gradient(1000px 600px at 70% -10%, #1d3557 0%, transparent 60%) no-repeat fixed, var(--bg); }
+    .setup { max-width: 760px; margin: 0 auto; padding: 36px 20px 80px; }
+    .setup header { margin-bottom: 22px; }
+    .setup header .brand { padding: 0; font-size: 24px; }
+    .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 22px 24px; margin-bottom: 14px; }
+    .card h2 { margin: 0 0 6px; font-size: 17px; display: flex; align-items: center; gap: 8px; }
+    .card h2 .no { width: 24px; height: 24px; border-radius: 50%; background: var(--blue); color: #fff; font-size: 13px; display: grid; place-items: center; flex: none; }
+    .card.done h2 .no { background: var(--green); }
+    .card p { margin: 0 0 12px; color: var(--muted); line-height: 1.6; font-size: 14px; }
+    .card code { background: var(--box); padding: 2px 6px; border-radius: 4px; font-size: 13px; color: #d7d9de; user-select: all; }
+    .big { padding: 14px 22px; font-size: 16px; }
+    .who { display: flex; align-items: center; gap: 10px; background: var(--box); border-radius: 10px; padding: 10px 14px; }
+    .steps-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+    .steps-list li { display: flex; align-items: center; gap: 10px; padding: 11px 14px; background: var(--box); border-radius: 10px; color: var(--muted); }
+    .steps-list li::before { content: "○"; width: 20px; text-align: center; font-weight: 800; }
+    .steps-list li.run { color: #fff; }
+    .steps-list li.run::before { content: "◌"; color: var(--blue-2); animation: spin 1s linear infinite; display: inline-block; }
+    .steps-list li.ok { color: #c9ccd3; }
+    .steps-list li.ok::before { content: "✓"; color: #3ddc97; }
+    .steps-list li.err { color: #ff8a9b; }
+    .steps-list li.err::before { content: "!"; color: #ff8a9b; }
+    .steps-list li.wait { color: #ffcf7a; }
+    .steps-list li.wait::before { content: "→"; color: #ffcf7a; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .alert { background: rgba(255, 77, 106, .1); border: 1px solid rgba(255, 77, 106, .35); color: #ffc2cc; border-radius: 10px; padding: 14px 16px; margin-top: 12px; line-height: 1.6; font-size: 14px; }
+    .alert b { color: #fff; }
+    .alert a, .guide a { color: #8cc2ff; }
+    .guide { background: var(--box); border-radius: 10px; padding: 16px 18px 16px 38px; margin: 12px 0; line-height: 1.9; font-size: 14px; color: #d7d9de; }
+    .guide li::marker { color: var(--blue-2); font-weight: 800; }
+    .row-btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+    .link-row { display: grid; grid-template-columns: 130px 1fr auto; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+    .link-row:last-child { border-bottom: 0; }
+    .link-row span { color: var(--muted); }
+    .link-row code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+    .found { display: flex; align-items: center; gap: 12px; background: var(--box); border-radius: 10px; padding: 12px 14px; margin-bottom: 8px; }
+    .found div { flex: 1; min-width: 0; font-size: 14px; }
+    .found small { color: var(--muted); display: block; }
+    .pulse { color: #ffcf7a; font-size: 14px; margin-top: 10px; }
+    @media (max-width: 600px) { .link-row { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+<main class="setup">
+  <header><div class="brand">PC방 주문 키오스크<small>설치 · 관리 도구 — 관리자 구글 계정으로 로그인하면 자동으로 준비됩니다</small></div></header>
+
+  <div id="file-warning" class="alert hidden">
+    이 파일을 PC에서 <b>더블클릭해서 열면 동작하지 않아요.</b> 인터넷 주소(예: <code>https://아이디.github.io/kio/setup.html</code>)로 열어 주세요.
+  </div>
+
+  <!-- 1. 클라이언트 ID -->
+  <section class="card" id="s-client">
+    <h2><span class="no">1</span>구글 클라이언트 ID</h2>
+    <p>Google Cloud에서 만든 OAuth 클라이언트 ID예요 (만드는 법은 README). 한 번 넣으면 이 PC가 기억해요.</p>
+    <input id="client-id" class="field" placeholder="1234567890-abcdefg.apps.googleusercontent.com" autocomplete="off" spellcheck="false">
+    <p style="margin:10px 0 0;font-size:13px">이 페이지 주소 <code id="origin"></code> 가 클라이언트 ID의 <b>승인된 자바스크립트 원본</b>에 들어 있어야 해요.</p>
+  </section>
+
+  <!-- 2. 로그인 -->
+  <section class="card" id="s-login">
+    <h2><span class="no">2</span>관리자 구글 계정으로 로그인</h2>
+    <p>이 계정의 구글 드라이브에 주문 시트와 서버 코드가 만들어지고, 이 계정이 관리자가 돼요.</p>
+    <button id="login-btn" class="btn blue big">구글 계정으로 시작하기</button>
+    <div id="who" class="who hidden"></div>
+    <div id="login-err"></div>
+  </section>
+
+  <!-- 이미 설치된 것 -->
+  <section class="card hidden" id="s-found">
+    <h2><span class="no">3</span>이미 설치된 키오스크가 있어요</h2>
+    <p>다른 PC에서 설치했던 것도 여기 보여요. 그대로 쓰면 주소·바로가기 파일을 다시 받을 수 있어요.</p>
+    <div id="found-list"></div>
+    <div class="row-btns"><button id="new-install" class="btn ghost">새로 하나 더 설치하기</button></div>
+  </section>
+
+  <!-- 3. 자동 설치 -->
+  <section class="card hidden" id="s-install">
+    <h2><span class="no">3</span>자동 설치</h2>
+    <ol class="steps-list" id="steps">
+      <li data-step="sheet">구글 시트 만들기</li>
+      <li data-step="script">서버 코드(Apps Script) 올리기</li>
+      <li data-step="deploy">웹 앱으로 배포하기</li>
+      <li data-step="auth">권한 허용 + 기본 메뉴 넣기 (직접 한 번)</li>
+    </ol>
+    <div id="install-err"></div>
+
+    <div id="auth-box" class="hidden">
+      <ol class="guide">
+        <li>아래 <b>[Apps Script 열기]</b>를 누르면 새 탭이 열려요.</li>
+        <li>위쪽 함수 이름이 <code>setup</code> 인지 확인하고 <b>▶ 실행</b>을 누르세요.</li>
+        <li><b>권한 검토</b> → 관리자 계정 선택</li>
+        <li>"Google에서 확인하지 않은 앱" 화면이 나오면 <b>고급</b> → <b>(안전하지 않음)으로 이동</b> → <b>허용</b><br>
+          <span class="muted" style="font-size:13px">내 계정에서 내가 만든 스크립트라 나오는 안내예요.</span></li>
+        <li>아래 실행 로그에 <b>설정 완료 ✅</b> 가 보이면 이 탭으로 돌아오세요. 자동으로 다음 단계로 넘어가요.</li>
+      </ol>
+      <div class="row-btns"><a id="open-editor" class="btn blue big" target="_blank" rel="noopener">Apps Script 열기 ↗</a></div>
+      <div id="auth-wait" class="pulse">권한 허용을 기다리는 중…</div>
+    </div>
+  </section>
+
+  <!-- 완료 -->
+  <section class="card hidden" id="s-done">
+    <h2><span class="no">✓</span>준비 완료</h2>
+    <p>아래 주소들로 바로 쓸 수 있어요. 매장 PC에는 <b>바로가기 만들기 파일</b>을 USB로 옮겨 한 번씩 실행하면 끝이에요.</p>
+    <div id="links"></div>
+    <div class="row-btns">
+      <button id="dl-bat" class="btn blue big">⬇ Windows 바로가기 만들기 파일 받기</button>
+      <a id="open-admin" class="btn big" target="_blank" rel="noopener">조리·카운터 화면 열기 ↗</a>
+      <a id="open-sheet" class="btn big ghost" target="_blank" rel="noopener">구글 시트 열기 ↗</a>
+    </div>
+    <ol class="guide" style="margin-top:16px">
+      <li>받은 <code>키오스크_바로가기_만들기.bat</code> 을 매장 PC마다 실행</li>
+      <li><b>1</b> (손님 좌석) 또는 <b>2</b> (조리·카운터) 선택 → 좌석이면 번호 입력</li>
+      <li>바탕화면에 <b>좌석 주문</b> / <b>주문 관리</b> 바로가기가 생겨요</li>
+      <li>PC 복구 프로그램(딥프리즈 등)을 쓰면 <b>복구 해제 상태에서</b> 실행하세요</li>
+    </ol>
+    <details style="margin-top:10px">
+      <summary class="muted" style="cursor:pointer">서버 코드 업데이트 (새 버전을 받았을 때)</summary>
+      <p style="margin-top:10px">이 페이지에 들어 있는 최신 서버 코드로 바꿔요. 주소는 그대로 유지돼요.</p>
+      <button id="update-code" class="btn">서버 코드 업데이트</button>
+      <div id="update-msg"></div>
+    </details>
+  </section>
+</main>
+
+<script>
+const TITLE = "PC방 키오스크";
+const SCOPES = [
+  "openid", "email", "profile",
+  "https://www.googleapis.com/auth/drive.file",          // 이 도구가 만든 파일만 접근
+  "https://www.googleapis.com/auth/script.projects",
+  "https://www.googleapis.com/auth/script.deployments",
+];
+const BASE = location.href.replace(/[?#].*$/, "").replace(/[^/]*$/, "");
+const SHEETS = "https://sheets.googleapis.com/v4/spreadsheets";
+const SCRIPT = "https://script.googleapis.com/v1/projects";
+
+let accessToken = null, me = null;
+let current = {};          // { sheetId, sheetUrl, scriptId, deploymentId, apiUrl }
+let pingTimer = null;
+
+if (location.protocol === "file:") $("#file-warning").classList.remove("hidden");
+$("#origin").textContent = location.origin;
+$("#client-id").value = KIOSK.googleClientId || store.get("setup.clientId") || "";
+
+// ---------------------------------------------------------------- 구글 API 호출
+class GoogleError extends Error {}
+async function g(method, url, body) {
+  const res = await fetch(url, {
+    method,
+    headers: { Authorization: "Bearer " + accessToken, ...(body ? { "Content-Type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new GoogleError((json.error && json.error.message) || `요청 실패 (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  return json;
+}
+const q = (s) => encodeURIComponent(s);
+
+// 자주 나는 오류를 사람이 읽을 수 있는 안내로
+function explain(err) {
+  const m = String(err.message || err);
+  if (/Apps Script API/i.test(m) && /(not enabled|has not enabled|사용 설정)/i.test(m)) {
+    return `<b>Apps Script API가 꺼져 있어요.</b><br>
+      <a href="https://script.google.com/home/usersettings" target="_blank" rel="noopener">script.google.com 사용자 설정 ↗</a> 에서
+      <b>Google Apps Script API</b>를 <b>사용</b>으로 바꾸고, 1분쯤 뒤에 아래 [다시 시도]를 눌러 주세요.`;
+  }
+  const api = m.match(/https:\/\/console\.(developers|cloud)\.google\.com\/[^\s"']+/);
+  if (/has not been used in project|is disabled|SERVICE_DISABLED/i.test(m)) {
+    return `<b>Google Cloud 프로젝트에서 필요한 API가 꺼져 있어요.</b><br>
+      ${api ? `<a href="${esc(api[0])}" target="_blank" rel="noopener">여기서 [사용] 누르기 ↗</a>` : "Google Cloud 콘솔 → API 및 서비스 → 라이브러리"} 후 1~2분 뒤 [다시 시도].<br>
+      필요한 API: Google Sheets API · Google Drive API · Apps Script API<br><span style="opacity:.7">${esc(m)}</span>`;
+  }
+  if (err.status === 401) return `<b>로그인이 만료됐어요.</b> 위의 [구글 계정으로 시작하기]를 다시 눌러 주세요.`;
+  if (err.status === 403) return `<b>권한이 부족해요.</b> 로그인할 때 나온 권한 체크박스를 모두 허용했는지 확인해 주세요.<br><span style="opacity:.7">${esc(m)}</span>`;
+  return esc(m);
+}
+function showError(boxSel, err, retry) {
+  $(boxSel).innerHTML = `<div class="alert">${explain(err)}${retry ? `<div class="row-btns"><button class="btn" data-retry>다시 시도</button></div>` : ""}</div>`;
+  if (retry) $("[data-retry]", $(boxSel)).addEventListener("click", () => { $(boxSel).innerHTML = ""; retry(); });
+}
+
+// ---------------------------------------------------------------- 1·2. 로그인
+$("#login-btn").addEventListener("click", async () => {
+  const clientId = $("#client-id").value.trim();
+  if (!/\.apps\.googleusercontent\.com$/.test(clientId)) return toast("클라이언트 ID를 먼저 넣어 주세요 (…apps.googleusercontent.com)", true);
+  store.set("setup.clientId", clientId);
+  $("#login-err").innerHTML = "";
+  try { await loadGoogleScript(); } catch (e) { return showError("#login-err", e); }
+  const client = google.accounts.oauth2.initTokenClient({
+    client_id: clientId,
+    scope: SCOPES.join(" "),
+    callback: onToken,
+    error_callback: (e) => showError("#login-err", new Error(e.type === "popup_closed" ? "로그인 창이 닫혔어요" : (e.message || e.type))),
+  });
+  client.requestAccessToken();
+});
+
+async function onToken(resp) {
+  if (resp.error) return showError("#login-err", new Error(resp.error_description || resp.error));
+  if (!google.accounts.oauth2.hasGrantedAllScopes(resp, ...SCOPES.slice(3))) {
+    return showError("#login-err", new Error("권한 체크박스를 모두 선택해야 설치할 수 있어요. 다시 눌러 주세요."));
+  }
+  accessToken = resp.access_token;
+  try {
+    me = await g("GET", "https://www.googleapis.com/oauth2/v3/userinfo");
+  } catch (e) { return showError("#login-err", e); }
+  $("#s-login").classList.add("done");
+  $("#login-btn").classList.add("hidden");
+  $("#who").classList.remove("hidden");
+  $("#who").innerHTML = `<div class="avatar">${me.picture ? `<img src="${esc(me.picture)}" alt="" referrerpolicy="no-referrer">` : esc((me.name || "?")[0])}</div>
+    <div><b>${esc(me.name || "")}</b><div class="muted" style="font-size:13px">${esc(me.email)}</div></div>`;
+  findExisting();
+}
+
+// ---------------------------------------------------------------- 기존 설치 찾기
+async function readSettings(sheetId) {
+  const res = await g("GET", `${SHEETS}/${sheetId}/values/${q("'설정'!A1:B40")}`);
+  const map = {};
+  (res.values || []).forEach((r) => { if (r[0]) map[String(r[0]).trim()] = r[1] || ""; });
+  return map;
+}
+
+async function findExisting() {
+  let files = [];
+  try {
+    const query = `name = '${TITLE}' and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false`;
+    const res = await g("GET", `https://www.googleapis.com/drive/v3/files?q=${q(query)}&fields=${q("files(id,name,createdTime,webViewLink)")}&orderBy=createdTime desc`);
+    files = res.files || [];
+  } catch (e) {
+    return showError("#login-err", e, findExisting);
+  }
+  if (!files.length) return startInstall();
+
+  const found = [];
+  for (const f of files) {
+    try {
+      const s = await readSettings(f.id);
+      found.push({ sheetId: f.id, sheetUrl: f.webViewLink, created: f.createdTime, apiUrl: s["웹앱 주소"], scriptId: s["스크립트 ID"], deploymentId: s["배포 ID"] });
+    } catch { /* 지워졌거나 접근 불가 */ }
+  }
+  if (!found.length) return startInstall();
+  $("#s-found").classList.remove("hidden");
+  $("#found-list").innerHTML = found.map((f, i) => `
+    <div class="found">
+      <div><b>${TITLE}</b><small>${new Date(f.created).toLocaleString("ko-KR")} 설치 · ${f.apiUrl ? "사용 가능" : "설치가 끝나지 않음"}</small></div>
+      <button class="btn ${f.apiUrl ? "blue" : ""}" data-use="${i}">${f.apiUrl ? "이걸로 사용" : "이어서 설치"}</button>
+    </div>`).join("");
+  $("#found-list").onclick = (e) => {
+    const b = e.target.closest("[data-use]"); if (!b) return;
+    const f = found[Number(b.dataset.use)];
+    current = { ...f };
+    $("#s-found").classList.add("hidden");
+    if (f.apiUrl && f.scriptId) { $("#s-install").classList.remove("hidden"); ["sheet", "script", "deploy"].forEach((s) => setStep(s, "ok")); waitForAuth(); }
+    else startInstall();
+  };
+}
+$("#new-install").addEventListener("click", () => { current = {}; $("#s-found").classList.add("hidden"); startInstall(); });
+
+// ---------------------------------------------------------------- 3. 자동 설치
+function setStep(name, cls) { $(`#steps [data-step="${name}"]`).className = cls || ""; }
+
+function randomSecret() { return [...crypto.getRandomValues(new Uint8Array(24))].map((b) => b.toString(16).padStart(2, "0")).join(""); }
+
+async function codeFiles(sheetId, secret) {
+  const [code, manifest] = await Promise.all([
+    fetch("apps-script/Code.gs", { cache: "no-store" }).then((r) => r.text()),
+    fetch("apps-script/appsscript.json", { cache: "no-store" }).then((r) => r.text()),
+  ]);
+  if (!code.includes('SHEET_ID: "__SHEET_ID__"')) throw new Error("apps-script/Code.gs 파일을 읽지 못했어요");
+  const source = code
+    .replace('SHEET_ID: "__SHEET_ID__"', `SHEET_ID: "${sheetId}"`)
+    .replace('SECRET: "__SECRET__"', `SECRET: "${secret}"`);
+  const version = (code.match(/CODE_VERSION = "([^"]+)"/) || [])[1] || "";
+  return { files: [{ name: "appsscript", type: "JSON", source: manifest }, { name: "Code", type: "SERVER_JS", source }], version };
+}
+
+function webAppUrl(dep) {
+  const ep = (dep.entryPoints || []).find((e) => e.entryPointType === "WEB_APP");
+  return (ep && ep.webApp && ep.webApp.url) || `https://script.google.com/macros/s/${dep.deploymentId}/exec`;
+}
+
+async function startInstall() {
+  $("#s-install").classList.remove("hidden");
+  $("#install-err").innerHTML = "";
+  let step = "sheet";
+  try {
+    if (!current.sheetId) {
+      setStep("sheet", "run");
+      const row = (vals) => ({ values: vals.map((v) => ({ userEnteredValue: { stringValue: String(v) } })) });
+      const ss = await g("POST", SHEETS, {
+        properties: { title: TITLE, locale: "ko_KR", timeZone: "Asia/Seoul" },
+        sheets: [{
+          properties: { title: "설정", gridProperties: { frozenRowCount: 1 } },
+          data: [{ startRow: 0, startColumn: 0, rowData: [
+            row(["항목", "값", "설명"]),
+            row(["관리자 이메일", me.email, "조리·카운터 화면에 들어올 수 있는 구글 계정. 쉼표(,)로 여러 명"]),
+            row(["구글 클라이언트 ID", store.get("setup.clientId") || "", "손님 구글 로그인용 OAuth 클라이언트 ID"]),
+          ] }],
+        }],
+      });
+      current.sheetId = ss.spreadsheetId;
+      current.sheetUrl = ss.spreadsheetUrl;
+    }
+    setStep("sheet", "ok");
+
+    step = "script";
+    setStep("script", "run");
+    if (!current.scriptId) {
+      const proj = await g("POST", SCRIPT, { title: TITLE + " 서버", parentId: current.sheetId });
+      current.scriptId = proj.scriptId;
+    }
+    current.secret = current.secret || randomSecret();
+    const { files } = await codeFiles(current.sheetId, current.secret);
+    await g("PUT", `${SCRIPT}/${current.scriptId}/content`, { files });
+    setStep("script", "ok");
+
+    step = "deploy";
+    setStep("deploy", "run");
+    const ver = await g("POST", `${SCRIPT}/${current.scriptId}/versions`, { description: "설치" });
+    const dep = await g("POST", `${SCRIPT}/${current.scriptId}/deployments`, {
+      versionNumber: ver.versionNumber, manifestFileName: "appsscript", description: "키오스크 웹 앱",
+    });
+    current.deploymentId = dep.deploymentId;
+    current.apiUrl = webAppUrl(dep);
+    await g("POST", `${SHEETS}/${current.sheetId}/values/${q("'설정'!A:C")}:append?valueInputOption=RAW`, {
+      values: [
+        ["웹앱 주소", current.apiUrl, "설치 페이지가 채움"],
+        ["스크립트 ID", current.scriptId, "설치 페이지가 채움"],
+        ["배포 ID", current.deploymentId, "설치 페이지가 채움"],
+      ],
+    });
+    setStep("deploy", "ok");
+    waitForAuth();
+  } catch (e) {
+    setStep(step, "err");
+    showError("#install-err", e, startInstall);
+  }
+}
+
+// ---------------------------------------------------------------- 4. 권한 허용 기다리기
+async function ping() {
+  try {
+    const res = await fetch(current.apiUrl + "?action=ping", { cache: "no-store" });
+    const json = await res.json();
+    return json;
+  } catch { return null; }
+}
+
+function waitForAuth() {
+  setStep("auth", "wait");
+  $("#auth-box").classList.remove("hidden");
+  $("#open-editor").href = `https://script.google.com/d/${current.scriptId}/edit`;
+  clearInterval(pingTimer);
+  const check = async () => {
+    const res = await ping();
+    if (res && res.ready) {
+      clearInterval(pingTimer);
+      setStep("auth", "ok");
+      $("#auth-box").classList.add("hidden");
+      showDone();
+    } else if (res && res.error) {
+      $("#auth-wait").textContent = "서버 응답: " + res.error;
+    }
+  };
+  check();
+  pingTimer = setInterval(check, 4000);
+}
+
+// ---------------------------------------------------------------- 완료
+function showDone() {
+  store.set("setup.last", JSON.stringify({ apiUrl: current.apiUrl, sheetUrl: current.sheetUrl }));
+  const seat = `${BASE}index.html?seat=번호&api=${current.apiUrl}`;
+  const admin = `${BASE}admin.html?api=${current.apiUrl}`;
+  $("#s-done").classList.remove("hidden");
+  $("#links").innerHTML = [
+    ["좌석 주문 주소", seat, "번호 자리에 좌석 번호"],
+    ["조리·카운터 주소", admin, ""],
+    ["서버(웹 앱) 주소", current.apiUrl, ""],
+  ].map(([label, url, tip]) => `
+    <div class="link-row"><span>${label}${tip ? `<br><small>${tip}</small>` : ""}</span><code title="${esc(url)}">${esc(url)}</code>
+      <button class="btn" data-copy="${esc(url)}">복사</button></div>`).join("");
+  $("#open-admin").href = admin;
+  $("#open-sheet").href = current.sheetUrl;
+  $("#s-done").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+$("#links").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-copy]"); if (!b) return;
+  try { await navigator.clipboard.writeText(b.dataset.copy); toast("복사했어요"); } catch { toast("복사하지 못했어요. 직접 선택해 주세요", true); }
+});
+
+// Windows용: 좌석/조리 PC 바탕화면에 바로가기를 만드는 배치 파일
+function batText(base, api) {
+  return [
+    "@echo off",
+    "chcp 65001 > nul",
+    "setlocal EnableDelayedExpansion",
+    "title PC방 주문 키오스크 - 바로가기 만들기",
+    `set "SEAT_URL=${base}index.html"`,
+    `set "ADMIN_URL=${base}admin.html"`,
+    `set "API=${api}"`,
+    "for /f \"usebackq delims=\" %%D in (`powershell -NoProfile -Command \"[Environment]::GetFolderPath('Desktop')\"`) do set \"DESK=%%D\"",
+    "if not defined DESK set \"DESK=%USERPROFILE%\\Desktop\"",
+    "echo.",
+    "echo   이 PC는 어떤 용도인가요?",
+    "echo     1) 손님 좌석 PC",
+    "echo     2) 조리 / 카운터 PC",
+    "echo.",
+    "set /p KIND=  번호를 입력하고 Enter: ",
+    "if \"!KIND!\"==\"2\" goto admin",
+    "set /p SEAT=  이 PC의 좌석 번호: ",
+    "if \"!SEAT!\"==\"\" goto end",
+    "set \"URL=!SEAT_URL!?seat=!SEAT!&api=!API!\"",
+    "set \"NAME=좌석 주문\"",
+    "goto make",
+    ":admin",
+    "set \"URL=!ADMIN_URL!?api=!API!\"",
+    "set \"NAME=주문 관리\"",
+    ":make",
+    "(",
+    "  echo [InternetShortcut]",
+    "  echo URL=!URL!",
+    ") > \"!DESK!\\!NAME!.url\"",
+    "echo.",
+    "echo   바탕화면에 [!NAME!] 바로가기를 만들었어요.",
+    "echo   주소: !URL!",
+    "start \"\" \"!DESK!\\!NAME!.url\"",
+    ":end",
+    "echo.",
+    "pause",
+    "",
+  ].join("\r\n");
+}
+$("#dl-bat").addEventListener("click", () => {
+  const blob = new Blob([batText(BASE, current.apiUrl)], { type: "application/octet-stream" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "키오스크_바로가기_만들기.bat";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+});
+
+// ---------------------------------------------------------------- 서버 코드 업데이트
+$("#update-code").addEventListener("click", async (e) => {
+  const btn = e.target;
+  btn.disabled = true; $("#update-msg").innerHTML = `<p class="pulse">업데이트하는 중…</p>`;
+  try {
+    if (!current.scriptId || !current.deploymentId) throw new Error("스크립트 ID / 배포 ID를 시트 [설정] 탭에서 찾지 못했어요");
+    const content = await g("GET", `${SCRIPT}/${current.scriptId}/content`);
+    const old = (content.files || []).find((f) => f.name === "Code");
+    const secret = (old && (old.source.match(/SECRET: "([^"]+)"/) || [])[1]) || randomSecret();
+    const { files, version } = await codeFiles(current.sheetId, secret.startsWith("__") ? randomSecret() : secret);
+    await g("PUT", `${SCRIPT}/${current.scriptId}/content`, { files });
+    const ver = await g("POST", `${SCRIPT}/${current.scriptId}/versions`, { description: "업데이트 " + version });
+    await g("PUT", `${SCRIPT}/${current.scriptId}/deployments/${current.deploymentId}`, {
+      deploymentConfig: { scriptId: current.scriptId, versionNumber: ver.versionNumber, manifestFileName: "appsscript", description: "키오스크 웹 앱 " + version },
+    });
+    const res = await ping();
+    $("#update-msg").innerHTML = res && res.version === version
+      ? `<p style="color:#3ddc97;margin-top:10px">✓ 서버 코드가 ${esc(version)} 버전으로 바뀌었어요.</p>`
+      : `<p class="pulse">올렸어요. 반영까지 1분쯤 걸릴 수 있어요. 권한이 새로 필요하면 Apps Script에서 setup을 다시 ▶ 실행해 주세요.</p>`;
+  } catch (err) { $("#update-msg").innerHTML = `<div class="alert">${explain(err)}</div>`; }
+  btn.disabled = false;
+});
+</script>
+</body>
+</html>
